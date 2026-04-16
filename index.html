@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zombie Survival — Multijugador</title>
+<script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.6.1/dist/socket.io.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --red:    #E24B4A; --red-dim:  rgba(226,75,74,.15);
+    --gold:   #FAC775; --gold-dim: rgba(250,199,117,.12);
+    --green:  #1D9E75; --green-dim:rgba(29,158,117,.12);
+    --blue:   #378ADD; --blue-dim: rgba(55,138,221,.12);
+    --bg:     #0d0d0d; --surface: #161616; --border: rgba(255,255,255,.1);
+    --text:   #e8e8e8; --muted: #666;
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Courier New', monospace; overflow: hidden; height: 100vh; }
+  .screen { display: none; width: 100%; height: 100vh; }
+  .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  /* BOTONES */
+  .btn { padding: 10px 24px; border-radius: 8px; font-size: 13px; cursor: pointer; font-family: inherit; border: 0.5px solid; transition: background .15s; }
+  .btn-red   { border-color: var(--red);   color: var(--red);   background: transparent; }
+  .btn-red:hover   { background: var(--red-dim); }
+  .btn-green { border-color: var(--green); color: var(--green); background: transparent; }
+  .btn-green:hover { background: var(--green-dim); }
+  .btn-gold  { border-color: var(--gold);  color: var(--gold);  background: transparent; }
+  .btn-gold:hover  { background: var(--gold-dim); }
+  .btn-gray  { border-color: #444; color: #888; background: transparent; }
+  .btn-gray:hover  { background: rgba(255,255,255,.05); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  /* INPUTS */
+  input[type=text] { background: var(--surface); border: 0.5px solid var(--border); color: var(--text); padding: 9px 14px; border-radius: 8px; font-family: inherit; font-size: 13px; width: 100%; outline: none; }
+  input[type=text]:focus { border-color: rgba(255,255,255,.25); }
+  /* CARD */
+  .card { background: var(--surface); border: 0.5px solid var(--border); border-radius: 12px; padding: 24px; }
+  /* ─── MENÚ PRINCIPAL ─── */
+  #menuScreen { gap: 0; }
+  .menu-wrap { width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+  .game-title { font-size: 28px; font-weight: 700; color: var(--red); letter-spacing: 2px; text-align: center; margin-bottom: 4px; }
+  .game-sub   { font-size: 12px; color: var(--muted); text-align: center; margin-bottom: 8px; }
+  .mode-grid  { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mode-card  { background: var(--surface); border: 0.5px solid var(--border); border-radius: 10px; padding: 16px; cursor: pointer; text-align: center; transition: border-color .15s; }
+  .mode-card:hover { border-color: rgba(255,255,255,.25); }
+  .mode-card.selected { border-color: var(--red); background: var(--red-dim); }
+  .mode-icon  { font-size: 28px; margin-bottom: 8px; }
+  .mode-name  { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .mode-desc  { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  .conn-status { font-size: 11px; text-align: center; padding: 6px; border-radius: 6px; }
+  .conn-status.ok   { color: var(--green); background: var(--green-dim); }
+  .conn-status.err  { color: var(--red);   background: var(--red-dim); }
+  .conn-status.wait { color: var(--gold);  background: var(--gold-dim); }
+  /* ─── LOBBY ─── */
+  #lobbyScreen { gap: 0; }
+  .lobby-wrap  { width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 14px; padding: 24px; }
+  .room-badge  { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .room-id     { font-size: 32px; font-weight: 700; color: var(--gold); letter-spacing: 6px; }
+  .player-list { display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+  .player-row  { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: rgba(255,255,255,.04); border-radius: 8px; border: 0.5px solid var(--border); }
+  .player-dot  { width: 10px; height: 10px; border-radius: 50%; }
+  .player-name { font-size: 13px; flex: 1; }
+  .player-badge{ font-size: 10px; color: var(--gold); border: 0.5px solid rgba(250,199,117,.3); padding: 2px 8px; border-radius: 10px; }
+  .chat-wrap   { background: var(--surface); border: 0.5px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .chat-log    { height: 80px; overflow-y: auto; padding: 8px 12px; font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .chat-input-row { display: flex; gap: 8px; padding: 8px; border-top: 0.5px solid var(--border); }
+  .chat-input-row input { flex: 1; padding: 6px 10px; font-size: 12px; }
+  /* ─── JUEGO ─── */
+  #gameScreen  { padding: 0; justify-content: flex-start; }
+  #gameHud     { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: rgba(0,0,0,.6); border-bottom: 0.5px solid var(--border); flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  #hpBar       { width: 80px; height: 7px; background: #333; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  #hpFill      { height: 100%; background: var(--red); border-radius: 4px; transition: width .15s; }
+  #gameWrap    { position: relative; flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  canvas       { display: block; cursor: crosshair; }
+  #gameOverlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,.85); gap: 14px; z-index: 10; }
+  #gameOverlay.show { display: flex; }
+  #scoreBoard  { width: 100%; max-width: 340px; }
+  .sb-row      { display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 0.5px solid var(--border); font-size: 13px; }
+  .sb-row:last-child { border: none; }
+  #chatInGame  { position: absolute; bottom: 8px; left: 8px; width: 240px; z-index: 5; }
+  .chat-log-game { background: rgba(0,0,0,.55); border-radius: 8px; padding: 6px 10px; font-size: 11px; color: #aaa; height: 70px; overflow-y: auto; margin-bottom: 4px; display: flex; flex-direction: column; gap: 3px; }
+  .chat-input-game { width: 100%; background: rgba(0,0,0,.6); border: 0.5px solid var(--border); color: #ddd; padding: 5px 10px; border-radius: 6px; font-family: inherit; font-size: 11px; outline: none; }
+  #ammoBar { display: flex; gap: 2px; align-items: center; }
+  .blt { width: 4px; height: 10px; border-radius: 2px; display: inline-block; }
+  #pingBadge { font-size: 10px; color: var(--muted); }
+  .toast-game { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.85); border: 0.5px solid var(--border); color: var(--text); font-size: 12px; padding: 6px 16px; border-radius: 8px; pointer-events: none; opacity: 0; transition: opacity .3s; white-space: nowrap; z-index: 20; }
+  .toast-game.show { opacity: 1; }
+  .minimap { position: absolute; top: 8px; right: 8px; width: 80px; height: 60px; background: rgba(0,0,0,.5); border: 0.5px solid var(--border); border-radius: 6px; z-index: 5; }
+</style>
+</head>
+<body>
+
+<!-- ═══ MENÚ PRINCIPAL ═══ -->
+<div id="menuScreen" class="screen active">
+  <div class="menu-wrap">
+    <div class="game-title">🧟 ZOMBIE SURVIVAL</div>
+    <div class="game-sub">Multijugador online — hasta 4 jugadores</div>
+
+    <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">Tu nombre</div>
+      <input type="text" id="playerName" placeholder="Ej: ZombieSlayer" maxlength="16" value="">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">Servidor (URL de Render/Railway)</div>
+      <input type="text" id="serverUrl" placeholder="https://tu-servidor.onrender.com" value="">
+    </div>
+
+    <div style="font-size:11px;color:var(--muted);">Modo de juego</div>
+    <div class="mode-grid">
+      <div class="mode-card selected" id="modeCoop" onclick="selectMode('coop')">
+        <div class="mode-icon">🤝</div>
+        <div class="mode-name">Co-op</div>
+        <div class="mode-desc">Hasta 4 jugadores contra las hordas</div>
+      </div>
+      <div class="mode-card" id="modePvp" onclick="selectMode('pvp')">
+        <div class="mode-icon">⚔️</div>
+        <div class="mode-name">PvP</div>
+        <div class="mode-desc">El último en sobrevivir gana</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <button class="btn btn-red" onclick="createRoom()">+ Crear sala</button>
+      <div style="display:flex;gap:8px;">
+        <input type="text" id="joinCode" placeholder="CÓDIGO" maxlength="6" style="text-transform:uppercase;text-align:center;letter-spacing:4px;font-size:16px;font-weight:700;">
+        <button class="btn btn-gold" onclick="joinRoom()" style="white-space:nowrap;">Unirse</button>
+      </div>
+    </div>
+
+    <div id="connStatus" class="conn-status wait">Ingresa la URL del servidor para conectar</div>
+  </div>
+</div>
+
+<!-- ═══ LOBBY ═══ -->
+<div id="lobbyScreen" class="screen">
+  <div class="lobby-wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="font-size:13px;color:var(--muted);" id="lobbyMode">Co-op · Esperando jugadores...</div>
+      <button class="btn btn-gray" onclick="leaveRoom()" style="padding:5px 12px;font-size:11px;">← Salir</button>
+    </div>
+
+    <div class="room-badge">
+      <div style="font-size:12px;color:var(--muted);">CÓDIGO DE SALA</div>
+      <div class="room-id" id="roomIdDisplay">------</div>
+      <button class="btn btn-gray" onclick="copyCode()" style="padding:4px 10px;font-size:11px;">Copiar</button>
+    </div>
+
+    <div style="font-size:11px;color:var(--muted);">Jugadores en sala</div>
+    <div class="player-list" id="playerList"></div>
+
+    <div class="chat-wrap">
+      <div class="chat-log" id="lobbyChat"></div>
+      <div class="chat-input-row">
+        <input type="text" id="lobbyChatInput" placeholder="Mensaje..." maxlength="80" onkeydown="if(event.key==='Enter')sendLobbyChat()">
+        <button class="btn btn-gray" onclick="sendLobbyChat()" style="padding:5px 12px;font-size:11px;">Enviar</button>
+      </div>
+    </div>
+
+    <button class="btn btn-red" id="startBtn" onclick="startGame()" disabled style="width:100%;padding:12px;font-size:15px;">
+      Iniciar partida
+    </button>
+    <div style="font-size:10px;color:var(--muted);text-align:center;">Solo el host puede iniciar · Mínimo 1 jugador</div>
+  </div>
+</div>
+
+<!-- ═══ JUEGO ═══ -->
+<div id="gameScreen" class="screen">
+  <div id="gameHud">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span style="color:var(--muted);font-size:11px;">HP</span>
+      <div id="hpBar"><div id="hpFill"></div></div>
+      <span id="hpTxt" style="font-size:11px;">100</span>
+    </div>
+    <div id="weapLbl" style="font-size:11px;padding:2px 8px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--gold);">PISTOLA</div>
+    <div id="ammoBar"></div>
+    <div style="font-size:11px;color:var(--muted);">Ola: <span id="waveNum" style="color:var(--text);font-weight:700;">1</span></div>
+    <div id="modeLabel" style="font-size:11px;padding:2px 8px;border-radius:4px;background:rgba(255,255,255,.06);">CO-OP</div>
+    <div style="font-size:11px;color:var(--muted);">Pts: <span id="scoreTxt" style="color:var(--text);font-weight:700;">0</span></div>
+    <div id="pingBadge">-- ms</div>
+    <div style="font-size:10px;color:var(--muted);">ESC=pausa</div>
+  </div>
+  <div id="gameWrap">
+    <canvas id="gameCanvas"></canvas>
+    <canvas id="minimap" class="minimap" width="80" height="60"></canvas>
+    <div id="gameOverlay">
+      <div id="overlayContent"></div>
+    </div>
+    <div class="toast-game" id="toastGame"></div>
+    <div id="chatInGame">
+      <div class="chat-log-game" id="gameChat"></div>
+      <input class="chat-input-game" id="gameChatInput" placeholder="T = chat..." maxlength="80"
+             onkeydown="if(event.key==='Enter'){sendGameChat();} if(event.key==='Escape'){this.blur();}">
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════
+// CONSTANTES Y DATOS
+// ═══════════════════════════════════════════════
+const WEAPONS_DATA = {
+  pistol:   { name:'Pistola',      color:'#888',    ammo:8,  reload:90,  dmg:1,  spd:10, spread:0,   multi:1, fr:15  },
+  shotgun:  { name:'Escopeta',     color:'#B4B2A9', ammo:6,  reload:100, dmg:1,  spd:9,  spread:.25, multi:5, fr:30  },
+  uzi:      { name:'Uzi',          color:'#85B7EB', ammo:25, reload:70,  dmg:1,  spd:11, spread:.08, multi:1, fr:5   },
+  rifle:    { name:'Rifle',        color:'#FAC775', ammo:10, reload:80,  dmg:3,  spd:14, spread:0,   multi:1, fr:20  },
+  launcher: { name:'Lanzacohetes', color:'#E24B4A', ammo:3,  reload:150, dmg:10, spd:7,  spread:0,   multi:1, fr:60  },
+};
+const SKINS = {
+  sk_default:{ color:'#1D9E75', head:'#5DCAA5' },
+  sk_red:    { color:'#993C1D', head:'#D85A30' },
+  sk_purple: { color:'#534AB7', head:'#AFA9EC' },
+  sk_gold:   { color:'#BA7517', head:'#EF9F27' },
+  sk_vip:    { color:'#185FA5', head:'#378ADD' },
+};
+const PLAYER_COLORS = ['#378ADD','#E24B4A','#1D9E75','#FAC775'];
+
+// ═══════════════════════════════════════════════
+// ESTADO DEL CLIENTE
+// ═══════════════════════════════════════════════
+let socket = null;
+let selectedMode = 'coop';
+let myId = null;
+let roomId = null;
+let isHost = false;
+let gameMode = 'coop';
+let remotePlayers = {}; // id → player data del servidor
+let remoteZombies  = [];
+let localDrops = {};    // id → drop (para animar)
+
+// Estado local del jugador (predicción de lado cliente)
+let me = { x: 340, y: 200, r: 14, hp: 100, maxHp: 100, angle: 0, alive: true, score: 0 };
+let localWeapon = { id: 'pistol', ammo: 8 };
+let fireCooldown = 0, reloading = false, reloadTimer = 0;
+let keys = {}, mouseX = 340, mouseY = 200;
+let localScore = 0, waveNum = 1;
+let gameRunning = false;
+let pingStart = 0, ping = 0;
+
+// Canvas
+const W = 680, H = 400;
+let canvas, ctx, minimap, mctx;
+
+// ═══════════════════════════════════════════════
+// CONEXIÓN
+// ═══════════════════════════════════════════════
+function connectToServer(url) {
+  if (socket) { socket.disconnect(); }
+  setConnStatus('wait', 'Conectando...');
+  socket = io(url, { transports: ['websocket'], reconnection: true, reconnectionAttempts: 3 });
+
+  socket.on('connect', () => {
+    setConnStatus('ok', '✓ Conectado a ' + url);
+    setupSocketEvents();
+  });
+  socket.on('connect_error', () => setConnStatus('err', '✗ No se pudo conectar — verifica la URL'));
+  socket.on('disconnect', () => setConnStatus('err', 'Desconectado del servidor'));
+  socket.on('pong', () => { ping = Date.now() - pingStart; document.getElementById('pingBadge').textContent = ping + ' ms'; });
+}
+
+document.getElementById('serverUrl').addEventListener('change', e => {
+  const url = e.target.value.trim();
+  if (url) connectToServer(url);
+});
+
+function setupSocketEvents() {
+  // ── Sala ──
+  socket.on('room:created', d => {
+    myId = d.playerId; roomId = d.roomId; isHost = true; gameMode = d.mode;
+    showLobby();
+  });
+  socket.on('room:joined', d => {
+    myId = d.playerId; roomId = d.roomId; isHost = false; gameMode = d.mode;
+    d.players.forEach(p => addPlayerToLobby(p.id, p.name, p.skin));
+    showLobby();
+  });
+  socket.on('room:error', d => showToastMenu(d.msg));
+  socket.on('room:playerJoined', d => { addPlayerToLobby(d.id, d.name, d.skin); appendLobbyChat('Sistema', d.name + ' se unió'); updateStartBtn(); });
+  socket.on('room:playerLeft', d => { removePlayerFromLobby(d.id); appendLobbyChat('Sistema', d.name + ' salió'); });
+  socket.on('room:newHost', () => { isHost = true; updateStartBtn(); appendLobbyChat('Sistema', 'Ahora eres el host'); });
+
+  // ── Juego ──
+  socket.on('game:started', d => {
+    gameMode = d.mode;
+    d.players.forEach(p => { remotePlayers[p.id] = { ...p, hp: 100, maxHp: 100, alive: true }; });
+    initGame();
+  });
+  socket.on('game:state', d => {
+    // Actualizar jugadores remotos
+    d.players.forEach(p => {
+      if (p.id === myId) {
+        // Solo actualizar HP y score del servidor (no posición — predicción local)
+        if (remotePlayers[p.id]) { remotePlayers[p.id].score = p.score; }
+      } else {
+        remotePlayers[p.id] = p;
+      }
+    });
+    // Actualizar zombies
+    remoteZombies = d.zombies;
+  });
+  socket.on('wave:start',    d => { waveNum = d.wave; document.getElementById('waveNum').textContent = d.wave; showToastGame('OLA ' + d.wave); });
+  socket.on('wave:clearing', d => showToastGame('OLA ' + d.wave + ' COMPLETADA ✓'));
+  socket.on('boss:spawned',  () => showToastGame('⚠️ BOSS APROXIMÁNDOSE'));
+  socket.on('boss:killed',   () => showToastGame('BOSS ELIMINADO 💀'));
+  socket.on('score:update',  d => { localScore = d.score; document.getElementById('scoreTxt').textContent = d.score; });
+  socket.on('player:damaged',d => { me.hp = d.hp; updateHpBar(); });
+  socket.on('player:healed', d => { me.hp = d.hp; updateHpBar(); });
+  socket.on('player:died',   d => {
+    if (d.id === myId) { me.alive = false; me.hp = 0; updateHpBar(); showToastGame('Fuiste eliminado'); }
+    else showToastGame(d.name + ' fue eliminado');
+  });
+  socket.on('drop:spawn',     d => { localDrops[d.id] = { ...d, pulse: 0 }; });
+  socket.on('drop:collected', d => {
+    delete localDrops[d.dropId];
+    // Acreditar monedas localmente (solo el que recogió recibe este evento)
+    showToastGame('+' + d.val + ' 🪙');
+  });
+  socket.on('drop:removed',  d => delete localDrops[d.dropId]);
+  socket.on('drop:expired',  d => delete localDrops[d.dropId]);
+  socket.on('player:shot',   d => { /* animación de bala de otro jugador ya incluida en game:state */ });
+  socket.on('pvp:kill',      d => showToastGame('Kill! Total: ' + d.kills));
+  socket.on('game:over',     d => showGameOver(d));
+  socket.on('chat:message',  d => appendGameChat(d.from, d.msg));
+}
+
+// ═══════════════════════════════════════════════
+// UI — NAVEGACIÓN
+// ═══════════════════════════════════════════════
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+function setConnStatus(type, msg) {
+  const el = document.getElementById('connStatus');
+  el.className = 'conn-status ' + type;
+  el.textContent = msg;
+}
+function selectMode(m) {
+  selectedMode = m;
+  document.getElementById('modeCoop').classList.toggle('selected', m === 'coop');
+  document.getElementById('modePvp').classList.toggle('selected', m === 'pvp');
+}
+
+// ═══════════════════════════════════════════════
+// SALA
+// ═══════════════════════════════════════════════
+function getPlayerName() {
+  const n = document.getElementById('playerName').value.trim();
+  return n || 'Jugador' + Math.floor(Math.random()*999);
+}
+function createRoom() {
+  ensureConnected();
+  socket.emit('room:create', { mode: selectedMode, name: getPlayerName(), skin: 'sk_default' });
+}
+function joinRoom() {
+  ensureConnected();
+  const code = document.getElementById('joinCode').value.trim().toUpperCase();
+  if (code.length < 6) { showToastMenu('Ingresa el código de 6 caracteres'); return; }
+  socket.emit('room:join', { roomId: code, name: getPlayerName(), skin: 'sk_default' });
+}
+function ensureConnected() {
+  if (!socket || !socket.connected) {
+    const url = document.getElementById('serverUrl').value.trim();
+    if (!url) { setConnStatus('err', 'Ingresa la URL del servidor primero'); return; }
+    connectToServer(url);
+    setTimeout(() => { if (socket && socket.connected) { /* retry */ } }, 1500);
+    return;
+  }
+}
+function showLobby() {
+  document.getElementById('roomIdDisplay').textContent = roomId;
+  document.getElementById('lobbyMode').textContent = (gameMode === 'coop' ? '🤝 Co-op' : '⚔️ PvP') + ' · Esperando jugadores...';
+  document.getElementById('modeLabel').textContent = gameMode.toUpperCase();
+  addPlayerToLobby(myId, getPlayerName(), 'sk_default');
+  updateStartBtn();
+  showScreen('lobbyScreen');
+}
+function leaveRoom() {
+  if (socket) socket.disconnect();
+  showScreen('menuScreen');
+}
+function copyCode() {
+  navigator.clipboard.writeText(roomId).then(() => showToastMenu('Código copiado!'));
+}
+function updateStartBtn() {
+  const btn = document.getElementById('startBtn');
+  btn.disabled = !isHost;
+  btn.textContent = isHost ? 'Iniciar partida ▶' : 'Esperando al host...';
+}
+function addPlayerToLobby(id, name, skin) {
+  if (document.getElementById('pr-' + id)) return;
+  const list = document.getElementById('playerList');
+  const idx = list.children.length;
+  const row = document.createElement('div');
+  row.className = 'player-row'; row.id = 'pr-' + id;
+  row.innerHTML = `<div class="player-dot" style="background:${PLAYER_COLORS[idx % 4]}"></div>
+    <div class="player-name">${name}</div>
+    ${id === myId ? '<div class="player-badge">Tú</div>' : ''}
+    ${isHost && id === myId ? '<div class="player-badge" style="color:#FAC775;border-color:rgba(250,199,117,.3)">Host</div>' : ''}`;
+  list.appendChild(row);
+}
+function removePlayerFromLobby(id) {
+  const el = document.getElementById('pr-' + id);
+  if (el) el.remove();
+}
+function startGame() {
+  if (!isHost) return;
+  socket.emit('room:start', { roomId });
+}
+function appendLobbyChat(from, msg) {
+  const log = document.getElementById('lobbyChat');
+  const el = document.createElement('div');
+  el.style.color = from === 'Sistema' ? '#666' : '#aaa';
+  el.textContent = (from === 'Sistema' ? '' : from + ': ') + msg;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+}
+function sendLobbyChat() {
+  const inp = document.getElementById('lobbyChatInput');
+  const msg = inp.value.trim();
+  if (!msg) return;
+  socket.emit('chat:message', { msg });
+  inp.value = '';
+}
+
+// ═══════════════════════════════════════════════
+// JUEGO — INICIALIZACIÓN
+// ═══════════════════════════════════════════════
+function initGame() {
+  showScreen('gameScreen');
+  document.getElementById('gameOverlay').classList.remove('show');
+
+  canvas = document.getElementById('gameCanvas');
+  ctx = canvas.getContext('2d');
+  minimap = document.getElementById('minimap');
+  mctx = minimap.getContext('2d');
+
+  // Ajustar canvas al contenedor
+  const wrap = document.getElementById('gameWrap');
+  canvas.width  = wrap.clientWidth  || W;
+  canvas.height = wrap.clientHeight || H;
+
+  // Posición inicial
+  const myData = Object.values(remotePlayers).find(p => p.id === myId);
+  if (myData) { me.x = myData.x; me.y = myData.y; }
+  me.hp = 100; me.maxHp = 100; me.alive = true;
+  localWeapon = { id: 'pistol', ammo: WEAPONS_DATA.pistol.ammo };
+  fireCooldown = 0; reloading = false; reloadTimer = 0;
+  localDrops = {}; waveNum = 1; localScore = 0;
+  updateHpBar(); updateAmmoHud();
+
+  gameRunning = true;
+  // Ping loop
+  setInterval(() => { if(socket){pingStart=Date.now();socket.emit('ping');} }, 2000);
+  requestAnimationFrame(gameLoop);
+}
+
+// ═══════════════════════════════════════════════
+// INPUT
+// ═══════════════════════════════════════════════
+canvas && canvas.addEventListener('mousemove', handleMouseMove);
+document.addEventListener('mousemove', handleMouseMove);
+function handleMouseMove(e) {
+  if (!canvas) return;
+  const r = canvas.getBoundingClientRect();
+  mouseX = e.clientX - r.left; mouseY = e.clientY - r.top;
+}
+document.addEventListener('click', e => {
+  if (!gameRunning || !me.alive) return;
+  const ci = document.getElementById('gameChatInput');
+  if (document.activeElement === ci) return;
+  tryShoot();
+});
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === 'Escape' && gameRunning) togglePause();
+  if ((e.key==='r'||e.key==='R') && gameRunning && !reloading && localWeapon.ammo < getW().ammo) startReload();
+  if (e.key === 't' || e.key === 'T') {
+    const ci = document.getElementById('gameChatInput');
+    if (ci && document.activeElement !== ci) { e.preventDefault(); ci.focus(); }
+  }
+});
+document.addEventListener('keyup', e => keys[e.key] = false);
+function sendGameChat() {
+  const inp = document.getElementById('gameChatInput');
+  const msg = inp.value.trim();
+  if (!msg || !socket) return;
+  socket.emit('chat:message', { msg });
+  inp.value = ''; inp.blur();
+}
+function appendGameChat(from, msg) {
+  const log = document.getElementById('gameChat');
+  const el = document.createElement('div');
+  el.style.color = '#bbb';
+  el.innerHTML = `<span style="color:var(--gold)">${from}</span>: ${msg}`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ═══════════════════════════════════════════════
+// JUEGO — LÓGICA LOCAL (predicción cliente)
+// ═══════════════════════════════════════════════
+let paused = false;
+function togglePause() {
+  paused = !paused;
+  const ov = document.getElementById('gameOverlay');
+  if (paused) {
+    document.getElementById('overlayContent').innerHTML = `
+      <h2 style="color:var(--red);font-size:20px;margin-bottom:12px;">PAUSA</h2>
+      <p style="color:#888;font-size:12px;margin-bottom:16px;">Ola ${waveNum} · Pts ${localScore}</p>
+      <button class="btn btn-red" onclick="togglePause()">Continuar</button>`;
+    ov.classList.add('show');
+  } else {
+    ov.classList.remove('show');
+  }
+}
+
+function getW() { return WEAPONS_DATA[localWeapon.id]; }
+
+function tryShoot() {
+  const w = getW();
+  if (reloading || fireCooldown > 0 || !me.alive) return;
+  if (localWeapon.ammo <= 0) { startReload(); return; }
+  const newBullets = [];
+  for (let i = 0; i < w.multi; i++) {
+    const base = Math.atan2(mouseY - me.y, mouseX - me.x);
+    const ang = base + (Math.random() - .5) * w.spread * 2;
+    newBullets.push({ x:me.x, y:me.y, vx:Math.cos(ang)*w.spd, vy:Math.sin(ang)*w.spd, r:3, dmg:w.dmg, type:localWeapon.id });
+  }
+  socket.emit('player:shoot', { bullets: newBullets });
+  localWeapon.ammo--;
+  fireCooldown = w.fr;
+  updateAmmoHud();
+}
+
+function startReload() { reloading = true; reloadTimer = getW().reload; }
+
+function gameLoop() {
+  if (!gameRunning) return;
+  requestAnimationFrame(gameLoop);
+  if (paused) return;
+  updateLocal();
+  drawGame();
+  drawMinimap();
+}
+
+function updateLocal() {
+  fireCooldown = Math.max(0, fireCooldown - 1);
+  if (!me.alive) return;
+
+  let dx = 0, dy = 0;
+  if (keys['w']||keys['W']||keys['ArrowUp'])   dy -= 1;
+  if (keys['s']||keys['S']||keys['ArrowDown'])  dy += 1;
+  if (keys['a']||keys['A']||keys['ArrowLeft'])  dx -= 1;
+  if (keys['d']||keys['D']||keys['ArrowRight']) dx += 1;
+  const mv = Math.sqrt(dx*dx+dy*dy) || 1;
+  const speed = 2.8;
+  if (dx||dy) { me.x += dx/mv*speed; me.y += dy/mv*speed; }
+  me.x = Math.max(me.r, Math.min(canvas.width  - me.r, me.x));
+  me.y = Math.max(me.r, Math.min(canvas.height - me.r, me.y));
+  me.angle = Math.atan2(mouseY - me.y, mouseX - me.x);
+
+  if (reloading) {
+    reloadTimer--;
+    if (reloadTimer <= 0) { reloading = false; localWeapon.ammo = getW().ammo; updateAmmoHud(); }
+  }
+
+  // Enviar posición al servidor cada frame
+  socket.emit('player:move', { x: me.x, y: me.y, angle: me.angle, weapon: localWeapon.id });
+
+  // Drops locales — detectar colisión
+  Object.entries(localDrops).forEach(([id, d]) => {
+    d.pulse = (d.pulse || 0) + 0.08;
+    const dist = Math.sqrt((d.x-me.x)**2+(d.y-me.y)**2);
+    if (dist < d.r + me.r) {
+      socket.emit('drop:collect', { dropId: parseInt(id) });
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════
+// RENDER
+// ═══════════════════════════════════════════════
+function drawGame() {
+  const cw = canvas.width, ch = canvas.height;
+  ctx.clearRect(0, 0, cw, ch);
+
+  // Fondo
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)'; ctx.lineWidth = 1;
+  for(let x=0;x<cw;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,ch);ctx.stroke();}
+  for(let y=0;y<ch;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(cw,y);ctx.stroke();}
+
+  // Drops
+  Object.values(localDrops).forEach(d => {
+    const pulse = Math.sin(d.pulse || 0) * 2;
+    ctx.save(); ctx.translate(d.x, d.y);
+    ctx.fillStyle = 'rgba(250,199,117,0.9)';
+    ctx.beginPath(); ctx.arc(0, 0, 8 + pulse * .3, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#411800'; ctx.font = 'bold 8px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('$', 0, 3);
+    ctx.restore();
+  });
+
+  // Zombies (del servidor)
+  remoteZombies.forEach(z => {
+    ctx.save(); ctx.translate(z.x, z.y); ctx.rotate(z.angle);
+    if (z.isBoss) {
+      ctx.fillStyle = '#6e1a1a'; ctx.beginPath(); ctx.ellipse(0,0,z.r,z.r*.8,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#9e2a2a'; ctx.beginPath(); ctx.arc(z.r*.45,0,z.r*.55,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#7a1a1a';
+      for(let i=0;i<8;i++){const a=i*Math.PI/4;ctx.beginPath();ctx.moveTo(Math.cos(a)*z.r*.9,Math.sin(a)*z.r*.9);ctx.lineTo(Math.cos(a+.2)*z.r*1.3,Math.sin(a+.2)*z.r*1.3);ctx.lineTo(Math.cos(a-.2)*z.r*1.3,Math.sin(a-.2)*z.r*1.3);ctx.closePath();ctx.fill();}
+      ctx.fillStyle='#FAC775';ctx.beginPath();ctx.arc(z.r*.7,-8,5,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.arc(z.r*.7,8,5,0,Math.PI*2);ctx.fill();
+      const bw=z.r*2.5;ctx.fillStyle='#333';ctx.fillRect(-bw/2,-z.r-14,bw,8);ctx.fillStyle='#E24B4A';ctx.fillRect(-bw/2,-z.r-14,bw*(z.hp/z.maxHp),8);
+      ctx.fillStyle='#fff';ctx.font='8px monospace';ctx.textAlign='center';ctx.fillText('BOSS',0,-z.r-22);
+    } else {
+      const color = z.type==='fast'?'#2a8e5a':z.type==='tank'?'#2a4e8e':'#3a6e3a';
+      const hcolor = z.type==='fast'?'#4abe8a':z.type==='tank'?'#4a7ebe':'#5a9e5a';
+      ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(0,0,z.r,z.r*.85,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=hcolor;ctx.beginPath();ctx.arc(z.r*.5,0,z.r*.55,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#E24B4A';ctx.beginPath();ctx.arc(z.r*.8,-3,2.5,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.arc(z.r*.8,3,2.5,0,Math.PI*2);ctx.fill();
+      if(z.maxHp>1){ctx.fillStyle='#333';ctx.fillRect(-z.r,-z.r-8,z.r*2,4);ctx.fillStyle='#E24B4A';ctx.fillRect(-z.r,-z.r-8,z.r*2*(z.hp/z.maxHp),4);}
+    }
+    ctx.restore();
+  });
+
+  // Jugadores remotos
+  Object.values(remotePlayers).forEach(p => {
+    if (p.id === myId || !p.alive) return;
+    const skin = SKINS[p.skin] || SKINS.sk_default;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle || 0);
+    ctx.fillStyle = skin.color; ctx.beginPath(); ctx.ellipse(0,0,14,11,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#888'; ctx.fillRect(8,-3,18,6);
+    ctx.fillStyle = skin.head; ctx.beginPath(); ctx.arc(5,0,8,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    // Nombre
+    ctx.fillStyle = '#aaa'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(p.name, p.x, p.y - 22);
+    // HP bar
+    ctx.fillStyle = '#333'; ctx.fillRect(p.x-16, p.y-20, 32, 3);
+    ctx.fillStyle = '#E24B4A'; ctx.fillRect(p.x-16, p.y-20, 32*(p.hp/p.maxHp), 3);
+  });
+
+  // MI JUGADOR
+  if (me.alive) {
+    const skin = SKINS['sk_default'];
+    const w = getW();
+    ctx.save(); ctx.translate(me.x, me.y); ctx.rotate(me.angle);
+    ctx.fillStyle = '#1D9E75'; ctx.beginPath(); ctx.ellipse(0,0,14,11,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = w.color; ctx.fillRect(8,-3,18,6);
+    ctx.fillStyle = '#5DCAA5'; ctx.beginPath(); ctx.arc(5,0,8,0,Math.PI*2); ctx.fill();
+    // Indicador "Yo"
+    ctx.fillStyle = '#FAC775'; ctx.font = '8px monospace'; ctx.textAlign = 'center';
+    ctx.restore();
+    ctx.fillText('▼', me.x, me.y - 24);
+  }
+
+  // Crosshair
+  if (me.alive) {
+    ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(mouseX-9,mouseY); ctx.lineTo(mouseX+9,mouseY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mouseX,mouseY-9); ctx.lineTo(mouseX,mouseY+9); ctx.stroke();
+    ctx.beginPath(); ctx.arc(mouseX,mouseY,7,0,Math.PI*2); ctx.stroke();
+  }
+
+  // Reload bar
+  if (reloading) {
+    const prog = 1 - reloadTimer / getW().reload;
+    ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.beginPath(); ctx.roundRect(me.x-32,me.y-40,64,14,4); ctx.fill();
+    ctx.fillStyle = '#FAC775'; ctx.fillRect(me.x-30,me.y-38,60*prog,10);
+    ctx.fillStyle = '#fff'; ctx.font = '8px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('RECARGANDO', me.x, me.y-30); ctx.textAlign = 'left';
+  }
+}
+
+function drawMinimap() {
+  const mw = 80, mh = 60;
+  mctx.clearRect(0,0,mw,mh);
+  mctx.fillStyle='rgba(0,0,0,.6)';mctx.fillRect(0,0,mw,mh);
+  const sx = mw/canvas.width, sy = mh/canvas.height;
+  // Zombies
+  mctx.fillStyle='#5a9e5a';
+  remoteZombies.forEach(z=>{mctx.beginPath();mctx.arc(z.x*sx,z.y*sy,z.isBoss?4:2,0,Math.PI*2);mctx.fill();});
+  // Jugadores
+  Object.values(remotePlayers).forEach((p,i)=>{
+    if(!p.alive)return;
+    mctx.fillStyle=PLAYER_COLORS[i%4];
+    mctx.beginPath();mctx.arc(p.x*sx,p.y*sy,3,0,Math.PI*2);mctx.fill();
+  });
+  mctx.fillStyle='#FAC775';mctx.beginPath();mctx.arc(me.x*sx,me.y*sy,3,0,Math.PI*2);mctx.fill();
+}
+
+// ═══════════════════════════════════════════════
+// UI — HUD
+// ═══════════════════════════════════════════════
+function updateHpBar() {
+  document.getElementById('hpFill').style.width = Math.max(0, me.hp/me.maxHp*100) + '%';
+  document.getElementById('hpTxt').textContent = Math.max(0, Math.round(me.hp));
+}
+function updateAmmoHud() {
+  const w = getW();
+  const bar = document.getElementById('ammoBar'); bar.innerHTML = '';
+  for(let i=0;i<w.ammo;i++){
+    const d=document.createElement('div');d.className='blt';
+    d.style.background=i<localWeapon.ammo?w.color:'#333';
+    bar.appendChild(d);
+  }
+  document.getElementById('weapLbl').textContent = w.name.toUpperCase();
+  document.getElementById('weapLbl').style.color = w.color;
+}
+
+// ═══════════════════════════════════════════════
+// GAME OVER
+// ═══════════════════════════════════════════════
+function showGameOver(d) {
+  gameRunning = false;
+  const ov = document.getElementById('gameOverlay');
+  const iWin = d.winner && d.winner.id === myId;
+  let html = '';
+  if (gameMode === 'pvp') {
+    html += `<h2 style="color:${iWin?'#FAC775':'#E24B4A'};font-size:20px;margin-bottom:12px;">${iWin ? '🏆 GANASTE' : 'GAME OVER'}</h2>`;
+    if (d.winner) html += `<p style="color:#aaa;font-size:13px;margin-bottom:12px;">Ganador: <strong style="color:#FAC775">${d.winner.name}</strong></p>`;
+  } else {
+    html += `<h2 style="color:#E24B4A;font-size:20px;margin-bottom:12px;">GAME OVER</h2>`;
+    html += `<p style="color:#aaa;font-size:13px;margin-bottom:8px;">Ola ${d.wave} · Puntos: <strong style="color:#fff">${d.coopScore}</strong></p>`;
+  }
+  html += `<div class="card" id="scoreBoard" style="margin-bottom:14px;">`;
+  d.scores.forEach((s, i) => {
+    html += `<div class="sb-row"><span style="color:${i===0?'#FAC775':'#aaa'}">${i+1}. ${s.name}${s.id===myId?' (tú)':''}</span><span style="color:#fff">${s.score} pts</span></div>`;
+  });
+  html += `</div>`;
+  html += `<button class="btn btn-red" onclick="location.reload()">Menú principal</button>`;
+  document.getElementById('overlayContent').innerHTML = html;
+  ov.classList.add('show');
+}
+
+// ═══════════════════════════════════════════════
+// TOASTS
+// ═══════════════════════════════════════════════
+let _tt;
+function showToastGame(msg) {
+  const t = document.getElementById('toastGame'); if(!t)return;
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(_tt); _tt=setTimeout(()=>t.classList.remove('show'),2200);
+}
+function showToastMenu(msg) { alert(msg); }
+
+</script>
+</body>
+</html>
